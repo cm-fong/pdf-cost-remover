@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PDF Cost Field Remover</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <script src="pdf.min.js"></script>
+  <script src="pdf-lib.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -361,28 +361,7 @@
 /* ─────────────────────────────────────────────
    Setup
 ───────────────────────────────────────────── */
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
-// Diagnostic: detect whether the PDF.js worker actually loads, or silently
-// fails and falls back to main-thread ("fake worker") rendering — this can
-// behave differently depending on protocol/origin.
-(function diagnoseWorker(){
-  try {
-    const w = new Worker(pdfjsLib.GlobalWorkerOptions.workerSrc);
-    w.addEventListener('error', (e) => {
-      console.log('[PDF-TOOLKIT] pdf.js worker script FAILED to load:', e.message || e);
-    }, { once: true });
-    w.addEventListener('message', function onMsg(){
-      console.log('[PDF-TOOLKIT] pdf.js worker script loaded and responded OK.');
-      w.removeEventListener('message', onMsg);
-      w.terminate();
-    });
-    setTimeout(() => { try { w.terminate(); } catch(e){} }, 3000);
-  } catch (e) {
-    console.log('[PDF-TOOLKIT] Worker construction threw:', e.name, e.message);
-  }
-})();
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
 
 /* ─────────────────────────────────────────────
    Background colour detection via canvas pixel sampling
@@ -390,31 +369,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
    where no glyph ink exists.  Those pixels always show the pure cell background.
 ───────────────────────────────────────────── */
 
-// One-time self-test: confirm this browser/environment actually lets us
-// read back pixels we just drew ourselves. If this fails, EVERY redaction
-// will fall back to white, regardless of the PDF content.
-let __canvasReadDiagnosed = false;
-function diagnoseCanvasReadback() {
-  if (__canvasReadDiagnosed) return;
-  __canvasReadDiagnosed = true;
-  try {
-    const c = document.createElement('canvas');
-    c.width = 2; c.height = 2;
-    const cx = c.getContext('2d', { willReadFrequently: true });
-    cx.fillStyle = 'rgb(37,99,235)'; // distinctive test colour, unlikely to occur naturally
-    cx.fillRect(0, 0, 2, 2);
-    const d = cx.getImageData(0, 0, 1, 1).data;
-    const ok = d[0] === 37 && d[1] === 99 && d[2] === 235;
-    console.log('[PDF-TOOLKIT] canvas readback self-test:', ok ? 'PASSED (colours should be accurate)' : 'FAILED — got ' + JSON.stringify(Array.from(d)) + ' instead of [37,99,235,255]. All redaction colours will default to WHITE.');
-    console.log('[PDF-TOOLKIT] location:', location.protocol + '//' + location.host, ' | inIframe:', window.self !== window.top, ' | userAgent:', navigator.userAgent);
-  } catch (e) {
-    console.log('[PDF-TOOLKIT] canvas readback self-test THREW:', e.name, e.message);
-  }
-}
-
 // Render page to a hidden canvas at PDF native resolution (scale 1).
 async function renderPageForSampling(pdfPage) {
-  diagnoseCanvasReadback();
   const vp     = pdfPage.getViewport({ scale: 1 });
   const canvas = document.createElement('canvas');
   canvas.width  = Math.ceil(vp.width);
@@ -425,7 +381,6 @@ async function renderPageForSampling(pdfPage) {
 }
 
 // Read one pixel at a PDF coordinate (PDF y is up; canvas y is down).
-let __loggedSampleError = false;
 function samplePixel(rendered, pdfX, pdfY) {
   const { ctx, pageHeight } = rendered;
   const cx = Math.max(0, Math.round(pdfX));
@@ -433,13 +388,7 @@ function samplePixel(rendered, pdfX, pdfY) {
   try {
     const d = ctx.getImageData(cx, cy, 1, 1).data;
     return { r: d[0] / 255, g: d[1] / 255, b: d[2] / 255 };
-  } catch(e) {
-    if (!__loggedSampleError) {
-      __loggedSampleError = true;
-      console.log('[PDF-TOOLKIT] getImageData threw during redaction sampling:', e.name, e.message);
-    }
-    return { r: 1, g: 1, b: 1 };
-  }
+  } catch(e) { return { r: 1, g: 1, b: 1 }; }
 }
 
 // Detect the cell background colour for a redaction rectangle.
